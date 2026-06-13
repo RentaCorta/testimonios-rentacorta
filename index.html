@@ -397,27 +397,51 @@ function brandPoster(label){
   return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 }
 
-/* ---- obtener miniatura real del video desde Vimeo (oEmbed, sin API key) ---- */
+/* ---- obtener miniatura real del video desde Vimeo (sin API key) ---- */
 async function vimeoThumb(t){
   if(t.poster) return t.poster;            // si pusiste poster manual, se respeta
+  if(!t.vimeoId || /^0+\d?$/.test(t.vimeoId)) return null;  // ignora IDs placeholder
+
+  // Método 1: API pública v2 (buena compatibilidad CORS)
+  try{
+    const r = await fetch(`https://vimeo.com/api/v2/video/${t.vimeoId}.json`);
+    if(r.ok){
+      const j = await r.json();
+      if(j && j[0]){
+        const big = j[0].thumbnail_large || j[0].thumbnail_medium;
+        if(big) return big.replace(/_\d+(\.\w+)?$/, '_960$1').replace(/_\d+x\d+/, '_960x1280');
+      }
+    }
+  }catch(e){ /* sigue al método 2 */ }
+
+  // Método 2: oEmbed
   try{
     let url = `https://vimeo.com/${t.vimeoId}`;
-    if(t.hash) url += `/${t.hash}`;
-    const res = await fetch(`https://vimeo.com/api/oembed.json?url=${encodeURIComponent(url)}&width=900`);
-    if(!res.ok) return null;
-    const data = await res.json();
-    // pedimos una versión grande y nítida
-    return (data.thumbnail_url || '').replace(/_\d+x\d+/, '_900x1200');
-  }catch(e){ return null; }
+    if(t.hash) url += `:${t.hash}`;
+    const r = await fetch(`https://vimeo.com/api/oembed.json?url=${encodeURIComponent(url)}&width=1000`);
+    if(r.ok){
+      const d = await r.json();
+      if(d.thumbnail_url) return d.thumbnail_url;
+    }
+  }catch(e){ /* sin miniatura */ }
+
+  console.warn('No se pudo cargar miniatura de Vimeo para', t.vimeoId);
+  return null;
 }
 
 /* ---- render hero ---- */
 const hero = TESTIMONIOS[0];
 const heroThumb = document.getElementById('hero-thumb');
-heroThumb.src = hero.poster || brandPoster('Testimonio');
+heroThumb.src = hero.poster || brandPoster(hero.name);
 document.getElementById('hero-name').textContent = hero.name;
 document.getElementById('hero-role').textContent = hero.role;
-vimeoThumb(hero).then(src=>{ if(src) heroThumb.src = src; });
+vimeoThumb(hero).then(src=>{
+  if(!src) return;
+  const probe = new Image();
+  probe.onload = ()=>{ heroThumb.src = src; };
+  probe.onerror = ()=>{ /* mantiene fondo de marca */ };
+  probe.src = src;
+});
 
 /* ---- render grid (todos los testimonios) ---- */
 const grid = document.getElementById('grid');
@@ -437,7 +461,15 @@ TESTIMONIOS.forEach((t,i)=>{
       ${t.quote ? `<div class="quote">${t.quote}</div>` : ``}
     </div>`;
   grid.appendChild(el);
-  vimeoThumb(t).then(src=>{ if(src){ const im = document.getElementById('thumb-'+i); if(im) im.src = src; } });
+  vimeoThumb(t).then(src=>{
+    if(!src) return;
+    const im = document.getElementById('thumb-'+i);
+    if(!im) return;
+    const probe = new Image();
+    probe.onload = ()=>{ im.src = src; };
+    probe.onerror = ()=>{ /* mantiene fondo de marca */ };
+    probe.src = src;
+  });
 });
 
 /* ---- modal de video (Vimeo) ---- */
